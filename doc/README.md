@@ -37,6 +37,7 @@ below for fixture, publication-integrity, and real WSL partial-source evidence.
 - [Java/Kotlin Call and Interprocedural Dataflow Graph v0.1](plans/2026-08-20-java-kotlin-call-dataflow-graph-v01-plan.md): CodeQL database preparation, typed semantic storage, call/dataflow/security facts, corrections, atomic publication, and real-AOSP acceptance plan.
 - [Partial Source Workspace Profile v0.1](plans/2026-08-24-partial-source-workspace-profile-v01-plan.md): scope identity, two-phase validation, provenance-bound publication, atomic failure gates, and partial-source acceptance plan.
 - [Native/JNI/Build Static Graph v0.1](plans/2026-08-25-native-jni-build-static-graph-v01-plan.md)：native/JNI/build 事实层的分任务 TDD、部署和验收计划。
+- [Snapshot + Incremental Updater v0.1](plans/2026-09-21-snapshot-incremental-updater-v01-plan.md)：源码快照、事实来源拥有权、失效规划、staging 增量执行、全量等价性 oracle 和 WSL 验收计划。
 
 可执行实施计划和验收记录。
 
