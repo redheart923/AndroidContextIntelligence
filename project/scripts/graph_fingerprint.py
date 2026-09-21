@@ -50,6 +50,13 @@ SEMANTIC_GROUPS = {
         "effective_node",
         "effective_edge",
     ),
+    "incremental_provenance": (
+        "source_snapshot",
+        "source_file_state",
+        "fact_origin",
+        "incremental_run",
+        "incremental_task",
+    ),
 }
 
 VOLATILE_COLUMNS = frozenset(
@@ -59,6 +66,10 @@ VOLATILE_COLUMNS = frozenset(
         "completed_at",
         "updated_at",
         "raw_result_path",
+        "created_at",
+        "build_id",
+        "semantic_fingerprint",
+        "timings_json",
     }
 )
 

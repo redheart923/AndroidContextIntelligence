@@ -31,10 +31,11 @@ def test_call_dataflow_migration_is_idempotent(tmp_path: Path) -> None:
         "0002_effective_fact_views",
         "0003_native_build_candidates",
         "0004_native_candidate_corrections",
+        "0005_snapshot_incremental",
     )
     assert second == ()
     with sqlite3.connect(database) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 5
         names = {
             row[0]
             for row in connection.execute(
@@ -54,7 +55,27 @@ def test_call_dataflow_migration_is_idempotent(tmp_path: Path) -> None:
         "extraction_evidence",
         "fact_correction",
         "correction_application",
+        "source_snapshot",
+        "source_file_state",
+        "fact_origin",
+        "incremental_run",
+        "incremental_task",
     } <= names
+
+
+def test_migration_creates_origin_indexes(tmp_path: Path) -> None:
+    database = tmp_path / "graph.db"
+    initialize_base_schema(database)
+    apply_migrations(database, MIGRATIONS)
+
+    with sqlite3.connect(database) as connection:
+        names = {
+            row[1]
+            for row in connection.execute("PRAGMA index_list(fact_origin)")
+        }
+
+    assert "idx_fact_origin_scope" in names
+    assert "idx_fact_origin_uri" in names
 
 
 def test_native_candidate_migration_excludes_candidates_from_effective_view(

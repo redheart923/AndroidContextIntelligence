@@ -141,3 +141,35 @@ def test_semantic_fingerprints_exclude_run_timestamps(tmp_path: Path) -> None:
         )
 
     assert graph_semantic_fingerprints(database) == first
+
+
+def test_snapshot_timestamps_do_not_change_semantic_fingerprint(
+    tmp_path: Path,
+) -> None:
+    database = tmp_path / "snapshot.db"
+    create_schema(database)
+    apply_migrations(database, Path(__file__).resolve().parents[2] / "storage/migrations")
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            """
+            INSERT INTO source_snapshot(
+              snapshot_id, build_id, analysis_scope, platform_identity,
+              schema_fingerprint, config_fingerprint, parser_fingerprint,
+              correction_fingerprint, build_input_fingerprint,
+              semantic_fingerprint, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "snapshot-1", "build-1", "partial", "android-current",
+                "a" * 64, "b" * 64, "c" * 64, "d" * 64, "e" * 64,
+                "f" * 64, "verified", "2026-09-21T00:00:00Z",
+            ),
+        )
+    first = graph_semantic_fingerprints(database)
+
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE source_snapshot SET created_at='2099-01-01T00:00:00Z'"
+        )
+
+    assert graph_semantic_fingerprints(database) == first
