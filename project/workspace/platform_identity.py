@@ -19,6 +19,13 @@ class PlatformIdentity:
     source: str
     fingerprint: str
 
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "name": self.name,
+            "source": self.source,
+            "fingerprint": self.fingerprint,
+        }
+
 
 def _fingerprint(name: str, source: str) -> str:
     payload = json.dumps(
