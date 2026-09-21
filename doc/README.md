@@ -27,6 +27,7 @@
 - [Java/Kotlin Call and Interprocedural Dataflow Graph v0.1](designs/2026-08-20-java-kotlin-call-dataflow-graph-v01-design.md)：CodeQL 调用点、跨方法安全数据流、类型化存储、验证和 Git 纠错设计。
 - [Partial Source Workspace Profile v0.1](designs/2026-08-24-partial-source-workspace-profile-v01-design.md)：局部源码的显式 scope、通用发布门禁、能力降级、provenance 和原子发布设计；尚未实施。
 - [Native/JNI/Build Static Graph v0.1](designs/2026-08-25-native-jni-build-static-graph-v01-design.md)：C/C++/Rust、JNI、Soong/Ninja 的确定性静态事实、候选隔离和原子发布设计。
+- [Snapshot + Incremental Updater v0.1](designs/2026-09-21-snapshot-incremental-updater-v01-design.md)：源码快照、事实来源拥有权、失效矩阵、精确删除、全量等价性校验和原子增量发布设计。
 
 ## Plans
 
