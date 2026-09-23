@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from workspace.fact_origin import FactOrigin, fact_uri, record_origin
+
 EXTRACTOR_VERSION = "1.0.0"
 
 
@@ -70,6 +72,16 @@ class Edge:
         return stable_hash(identity)
 
 
+@dataclass(frozen=True)
+class OriginContext:
+    capability: str
+    repository: str
+    relative_path: str
+    input_hash: str
+    semantic_profile_version: str
+    evidence_kind: str
+
+
 class GraphWriter:
     def __init__(
         self,
@@ -80,7 +92,12 @@ class GraphWriter:
         self.c = sqlite3.connect(db_path)
         self.c.execute("PRAGMA foreign_keys=ON")
 
-    def upsert_node(self, node: Node) -> None:
+    def upsert_node(
+        self,
+        node: Node,
+        *,
+        origin: OriginContext | None = None,
+    ) -> None:
         effective_revision = node.source_revision or self.source_revision
         properties_json = json.dumps(
             node.properties,
@@ -139,6 +156,27 @@ class GraphWriter:
                 now_iso(),
             ),
         )
+        if origin is not None:
+            record_origin(
+                self.c,
+                FactOrigin(
+                    fact_uri=fact_uri("node", node.node_id),
+                    fact_kind="node",
+                    capability=origin.capability,
+                    repository=origin.repository,
+                    relative_path=origin.relative_path,
+                    input_hash=origin.input_hash,
+                    extractor=node.extractor,
+                    extractor_version=EXTRACTOR_VERSION,
+                    semantic_profile_version=origin.semantic_profile_version,
+                    source_revision=effective_revision,
+                    evidence_kind=origin.evidence_kind,
+                    details={
+                        "line_start": node.line_start,
+                        "line_end": node.line_end,
+                    },
+                ),
+            )
 
     def upsert_symbol_definition(
         self,
@@ -148,6 +186,7 @@ class GraphWriter:
         source_path: str,
         line_start: int | None,
         line_end: int | None,
+        origin: OriginContext | None = None,
     ) -> str:
         identity = "|".join(
             [
@@ -175,7 +214,8 @@ class GraphWriter:
                 line_end=line_end,
                 extractor=logical_node.extractor,
                 source_revision=logical_node.source_revision,
-            )
+            ),
+            origin=origin,
         )
         self.upsert_edge(
             Edge(
@@ -188,7 +228,8 @@ class GraphWriter:
                 line_end=line_end,
                 extractor=logical_node.extractor,
                 source_revision=logical_node.source_revision,
-            )
+            ),
+            origin=origin,
         )
         rows = self.c.execute(
             """
@@ -230,7 +271,12 @@ class GraphWriter:
         )
         return definition_id
 
-    def upsert_edge(self, edge: Edge) -> None:
+    def upsert_edge(
+        self,
+        edge: Edge,
+        *,
+        origin: OriginContext | None = None,
+    ) -> None:
         effective_revision = edge.source_revision or self.source_revision
         properties_json = json.dumps(
             edge.properties,
@@ -299,6 +345,27 @@ class GraphWriter:
                 now_iso(),
             ),
         )
+        if origin is not None:
+            record_origin(
+                self.c,
+                FactOrigin(
+                    fact_uri=fact_uri("edge", edge.edge_id),
+                    fact_kind="edge",
+                    capability=origin.capability,
+                    repository=origin.repository,
+                    relative_path=origin.relative_path,
+                    input_hash=origin.input_hash,
+                    extractor=edge.extractor,
+                    extractor_version=EXTRACTOR_VERSION,
+                    semantic_profile_version=origin.semantic_profile_version,
+                    source_revision=effective_revision,
+                    evidence_kind=origin.evidence_kind,
+                    details={
+                        "line_start": edge.line_start,
+                        "line_end": edge.line_end,
+                    },
+                ),
+            )
 
     def close(self) -> None:
         self.c.commit()

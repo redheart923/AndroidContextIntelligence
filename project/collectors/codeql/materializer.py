@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from workspace.fact_origin import FactOrigin, fact_uri, record_origin
+
 from .identity import ReconciliationResult, reconcile_definition
 from .model import (
     CallSiteRecord,
@@ -61,6 +63,196 @@ def _json(value: object) -> str:
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _relative_path(repository: str, source_path: str) -> str:
+    prefix = repository.rstrip("/") + "/"
+    return source_path[len(prefix):] if source_path.startswith(prefix) else source_path
+
+
+def _record_codeql_origin(
+    connection: sqlite3.Connection,
+    *,
+    table: str,
+    identity: str,
+    repository: str,
+    source_path: str,
+    input_hash: str,
+    run: MaterializationRun,
+) -> None:
+    record_origin(
+        connection,
+        FactOrigin(
+            fact_uri=fact_uri(table, identity),
+            fact_kind=table,
+            capability="codeql_call_dataflow",
+            repository=repository,
+            relative_path=_relative_path(repository, source_path),
+            input_hash=input_hash,
+            extractor=EXTRACTOR,
+            extractor_version=EXTRACTOR_VERSION,
+            semantic_profile_version="codeql-call-dataflow/v1",
+            source_revision=run.source_revision,
+            evidence_kind="codeql_query",
+            details={"run_id": run.run_id, "evidence_id": run.evidence_id},
+        ),
+    )
+
+
+def _record_call_graph_origins(
+    connection: sqlite3.Connection,
+    run: MaterializationRun,
+) -> None:
+    locations: dict[str, tuple[str, str, str]] = {}
+    for definition_id, repository, source_path, content_hash in connection.execute(
+        "SELECT definition_id,repository,source_path,content_hash "
+        "FROM semantic_definition WHERE run_id=?",
+        (run.run_id,),
+    ):
+        location = (str(repository), str(source_path), str(content_hash))
+        locations[str(definition_id)] = location
+        for table in ("node", "semantic_definition"):
+            _record_codeql_origin(
+                connection,
+                table=table,
+                identity=str(definition_id),
+                repository=location[0],
+                source_path=location[1],
+                input_hash=location[2],
+                run=run,
+            )
+    for call_site_id, repository, source_path, content_hash in connection.execute(
+        "SELECT call_site_id,repository,source_path,content_hash "
+        "FROM call_site WHERE run_id=?",
+        (run.run_id,),
+    ):
+        location = (str(repository), str(source_path), str(content_hash))
+        locations[str(call_site_id)] = location
+        for table in ("node", "call_site"):
+            _record_codeql_origin(
+                connection,
+                table=table,
+                identity=str(call_site_id),
+                repository=location[0],
+                source_path=location[1],
+                input_hash=location[2],
+                run=run,
+            )
+    for call_site_id, callee_id, relation, content_hash in connection.execute(
+        """
+        SELECT target.call_site_id,target.callee_method_id,
+               target.relation_kind,target.content_hash
+        FROM call_target target
+        JOIN call_site site ON site.call_site_id=target.call_site_id
+        WHERE site.run_id=?
+        """,
+        (run.run_id,),
+    ):
+        repository, source_path, _ = locations[str(call_site_id)]
+        _record_codeql_origin(
+            connection,
+            table="call_target",
+            identity=_json([call_site_id, callee_id, relation]),
+            repository=repository,
+            source_path=source_path,
+            input_hash=str(content_hash),
+            run=run,
+        )
+    _record_codeql_edge_origins(connection, run, locations)
+
+
+def _record_codeql_edge_origins(
+    connection: sqlite3.Connection,
+    run: MaterializationRun,
+    locations: dict[str, tuple[str, str, str]],
+) -> None:
+    for edge_id, from_id, source_path, content_hash in connection.execute(
+        "SELECT edge_id,from_node_id,source_path,content_hash FROM edge "
+        "WHERE extractor=? AND json_extract(properties_json,'$.run_id')=?",
+        (EXTRACTOR, run.run_id),
+    ):
+        repository, known_path, _ = locations.get(
+            str(from_id),
+            ("codeql", str(source_path) or "projection", str(content_hash)),
+        )
+        _record_codeql_origin(
+            connection,
+            table="edge",
+            identity=str(edge_id),
+            repository=repository,
+            source_path=str(source_path) or known_path,
+            input_hash=str(content_hash),
+            run=run,
+        )
+
+
+def _record_security_origins(
+    connection: sqlite3.Connection,
+    run: MaterializationRun,
+) -> None:
+    locations: dict[str, tuple[str, str, str]] = {}
+    table_specs = (
+        ("program_value", "value_id", "content_hash"),
+        ("dataflow_path", "path_id", "path_fingerprint"),
+        ("security_trace", "trace_id", "trace_fingerprint"),
+    )
+    for table, identity_column, hash_column in table_specs:
+        for identity, repository, source_path, content_hash in connection.execute(
+            f"SELECT {identity_column},repository,source_path,{hash_column} "
+            f"FROM {table} WHERE run_id=?",
+            (run.run_id,),
+        ):
+            location = (str(repository), str(source_path), str(content_hash))
+            locations[str(identity)] = location
+            for fact_table in ("node", table):
+                _record_codeql_origin(
+                    connection,
+                    table=fact_table,
+                    identity=str(identity),
+                    repository=location[0],
+                    source_path=location[1],
+                    input_hash=location[2],
+                    run=run,
+                )
+    for path_id, ordinal, repository, source_path, content_hash in connection.execute(
+        """
+        SELECT step.path_id,step.ordinal,step.repository,
+               step.source_path,step.content_hash
+        FROM dataflow_step step
+        JOIN dataflow_path path ON path.path_id=step.path_id
+        WHERE path.run_id=?
+        """,
+        (run.run_id,),
+    ):
+        _record_codeql_origin(
+            connection,
+            table="dataflow_step",
+            identity=_json([path_id, ordinal]),
+            repository=str(repository),
+            source_path=str(source_path),
+            input_hash=str(content_hash),
+            run=run,
+        )
+    for trace_id, ordinal, content_hash in connection.execute(
+        """
+        SELECT step.trace_id,step.ordinal,step.content_hash
+        FROM security_trace_step step
+        JOIN security_trace trace ON trace.trace_id=step.trace_id
+        WHERE trace.run_id=?
+        """,
+        (run.run_id,),
+    ):
+        repository, source_path, _ = locations[str(trace_id)]
+        _record_codeql_origin(
+            connection,
+            table="security_trace_step",
+            identity=_json([trace_id, ordinal]),
+            repository=repository,
+            source_path=source_path,
+            input_hash=str(content_hash),
+            run=run,
+        )
+    _record_codeql_edge_origins(connection, run, locations)
 
 
 def _upsert_node(
@@ -415,6 +607,7 @@ def materialize_call_graph(
                 line_start=1, line_end=1, source_revision=run.source_revision,
                 semantic_identity=relation,
             )
+        _record_call_graph_origins(connection, run)
         violations = connection.execute("PRAGMA foreign_key_check").fetchall()
         if violations:
             raise sqlite3.IntegrityError(f"foreign-key violations: {violations[:5]}")
@@ -893,6 +1086,7 @@ def materialize_security_facts(
                     ordinal += 1
                 identity_count += 1
             trace_count += 1
+        _record_security_origins(connection, run)
         violations = connection.execute("PRAGMA foreign_key_check").fetchall()
         if violations:
             raise sqlite3.IntegrityError(f"foreign-key violations: {violations[:5]}")

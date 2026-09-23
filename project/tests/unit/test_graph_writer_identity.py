@@ -3,7 +3,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from graph.writer import Edge, GraphWriter, Node
+from graph.writer import Edge, GraphWriter, Node, OriginContext
+from workspace.schema_migrations import apply_migrations
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -130,3 +131,34 @@ def test_repository_scoped_definitions_preserve_duplicate_logical_symbol(
               AND to_node_id='JAVA_CLASS:common.Duplicate'
             """
         ).fetchone() == (2,)
+
+
+def test_symbol_definition_propagates_explicit_origin(tmp_path: Path) -> None:
+    database = tmp_path / "graph.db"
+    create_database(database)
+    apply_migrations(database, PROJECT_ROOT / "storage/migrations")
+    writer = GraphWriter(database)
+    logical = Node("JAVA_CLASS:demo.A", "JAVA_CLASS", "A")
+    origin = OriginContext(
+        "symbols",
+        "demo",
+        "A.java",
+        "a" * 64,
+        "java-symbols/v1",
+        "source_declaration",
+    )
+    writer.upsert_node(logical, origin=origin)
+    writer.upsert_symbol_definition(
+        logical,
+        repository="demo",
+        source_path="demo/A.java",
+        line_start=1,
+        line_end=2,
+        origin=origin,
+    )
+    writer.close()
+
+    with sqlite3.connect(database) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM fact_origin"
+        ).fetchone() == (3,)

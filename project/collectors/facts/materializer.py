@@ -15,7 +15,14 @@ from collectors.facts.model import (
     RelationFact,
     SymbolFact,
 )
-from graph.writer import Edge, GraphWriter, Node, stable_id
+from graph.writer import Edge, GraphWriter, Node, OriginContext, stable_id
+
+
+DOMAIN_CAPABILITIES = {
+    "native": "native_symbols",
+    "interop": "jni_ffi",
+    "build": "soong_static",
+}
 
 
 @dataclass(frozen=True)
@@ -73,7 +80,29 @@ def _exists(writer: GraphWriter, identity: str) -> bool:
     return writer.c.execute("SELECT 1 FROM node WHERE node_id=?", (identity,)).fetchone() is not None
 
 
-def _reference(writer: GraphWriter, identity: str, fact: RelationFact) -> None:
+def _relative_source_path(fact: Fact) -> str:
+    source = fact.source_range.source_path
+    prefix = fact.evidence.repository.rstrip("/") + "/"
+    return source[len(prefix):] if source.startswith(prefix) else source
+
+
+def origin_for_fact(fact: Fact, capability: str) -> OriginContext:
+    return OriginContext(
+        capability=capability,
+        repository=fact.evidence.repository,
+        relative_path=_relative_source_path(fact),
+        input_hash=fact.evidence.content_fingerprint,
+        semantic_profile_version=fact.evidence.semantic_profile_version,
+        evidence_kind=fact.evidence.evidence_kind.value,
+    )
+
+
+def _reference(
+    writer: GraphWriter,
+    identity: str,
+    fact: RelationFact,
+    origin: OriginContext,
+) -> None:
     if _exists(writer, identity):
         return
     location = fact.source_range
@@ -89,11 +118,17 @@ def _reference(writer: GraphWriter, identity: str, fact: RelationFact) -> None:
             line_end=location.line_end,
             extractor=fact.evidence.extractor,
             source_revision=fact.evidence.source_revision,
-        )
+        ),
+        origin=origin,
     )
 
 
-def _candidate_from_unresolved(writer: GraphWriter, fact: RelationFact | InteropBindingFact, reason: str) -> None:
+def _candidate_from_unresolved(
+    writer: GraphWriter,
+    fact: RelationFact | InteropBindingFact,
+    reason: str,
+    origin: OriginContext,
+) -> None:
     identity = stable_id("EXTRACTION_CANDIDATE", f"{reason}:{fact.logical_identity}")
     location = fact.source_range
     writer.upsert_node(
@@ -108,7 +143,8 @@ def _candidate_from_unresolved(writer: GraphWriter, fact: RelationFact | Interop
             line_end=location.line_end,
             extractor=fact.evidence.extractor,
             source_revision=fact.evidence.source_revision,
-        )
+        ),
+        origin=origin,
     )
 
 
@@ -119,14 +155,16 @@ def materialize_typed_facts(
     domain: str,
 ) -> MaterializationReport:
     ordered = tuple(sorted(facts, key=lambda item: item.logical_identity))
+    capability = DOMAIN_CAPABILITIES.get(domain, domain)
     writer = GraphWriter(database)
     counts: Counter[str] = Counter()
     active_nodes = candidate_nodes = diagnostic_nodes = active_edges = 0
     try:
         for fact in ordered:
+            origin = origin_for_fact(fact, capability)
             counts[fact.fact_kind] += 1
             if isinstance(fact, (SymbolFact, BuildModuleFact, BuildActionFact, CandidateFact, DiagnosticFact)):
-                writer.upsert_node(_node(fact))
+                writer.upsert_node(_node(fact), origin=origin)
                 if isinstance(fact, CandidateFact):
                     candidate_nodes += 1
                 elif isinstance(fact, DiagnosticFact):
@@ -136,9 +174,10 @@ def materialize_typed_facts(
 
         for fact in ordered:
             location = fact.source_range
+            origin = origin_for_fact(fact, capability)
             if isinstance(fact, RelationFact):
                 if not _exists(writer, fact.from_identity):
-                    _reference(writer, fact.from_identity, fact)
+                    _reference(writer, fact.from_identity, fact, origin)
                 if not _exists(writer, fact.to_identity):
                     if fact.fact_kind in {
                         "INCLUDES",
@@ -150,9 +189,14 @@ def materialize_typed_facts(
                         "PRODUCES",
                         "USES_RULE",
                     }:
-                        _reference(writer, fact.to_identity, fact)
+                        _reference(writer, fact.to_identity, fact, origin)
                     else:
-                        _candidate_from_unresolved(writer, fact, "missing_relation_endpoint")
+                        _candidate_from_unresolved(
+                            writer,
+                            fact,
+                            "missing_relation_endpoint",
+                            origin,
+                        )
                         candidate_nodes += 1
                         continue
                 writer.upsert_edge(
@@ -166,12 +210,18 @@ def materialize_typed_facts(
                         line_end=location.line_end,
                         extractor=fact.evidence.extractor,
                         source_revision=fact.evidence.source_revision,
-                    )
+                    ),
+                    origin=origin,
                 )
                 active_edges += 1
             elif isinstance(fact, InteropBindingFact):
                 if not _exists(writer, fact.managed_identity) or not _exists(writer, fact.native_identity):
-                    _candidate_from_unresolved(writer, fact, "missing_interop_endpoint")
+                    _candidate_from_unresolved(
+                        writer,
+                        fact,
+                        "missing_interop_endpoint",
+                        origin,
+                    )
                     candidate_nodes += 1
                     continue
                 writer.upsert_edge(
@@ -185,7 +235,8 @@ def materialize_typed_facts(
                         line_end=location.line_end,
                         extractor=fact.evidence.extractor,
                         source_revision=fact.evidence.source_revision,
-                    )
+                    ),
+                    origin=origin,
                 )
                 active_edges += 1
     finally:

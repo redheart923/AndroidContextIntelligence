@@ -140,6 +140,11 @@ def test_unique_direct_call_creates_must_call_and_calls_projection(tmp_path: Pat
     assert edge_count(database, "MUST_CALL") == 1
     assert edge_count(database, "CALLS") == 1
     assert edge_count(database, "IN_METHOD") == 1
+    assert scalar(
+        database,
+        "SELECT COUNT(*) FROM fact_origin "
+        "WHERE capability='codeql_call_dataflow'",
+    ) > 0
 
 
 def test_polymorphic_call_retains_all_may_targets(tmp_path: Path) -> None:

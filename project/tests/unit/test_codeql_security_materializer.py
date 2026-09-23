@@ -134,10 +134,15 @@ def test_path_preserves_program_values_and_ordered_steps(tmp_path: Path) -> None
             "SELECT ordinal,step_kind FROM dataflow_step ORDER BY ordinal"
         ).fetchall()
         violations = connection.execute("PRAGMA foreign_key_check").fetchall()
+        origin_count = connection.execute(
+            "SELECT COUNT(*) FROM fact_origin "
+            "WHERE capability='codeql_call_dataflow'"
+        ).fetchone()[0]
     assert rows == [(0, "source"), (1, "argument"), (2, "return"), (3, "sink")]
     assert edge_count(database, "FLOW_SOURCE") == 1
     assert edge_count(database, "FLOW_SINK") == 1
     assert violations == []
+    assert origin_count > 0
 
 
 def test_interprocedural_path_uses_sink_owner_for_security_trace(

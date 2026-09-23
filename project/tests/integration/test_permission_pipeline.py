@@ -6,6 +6,7 @@ from pathlib import Path
 
 from graph.writer import GraphWriter, Node
 from workspace.multi_permission import main
+from workspace.schema_migrations import apply_migrations
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -16,6 +17,7 @@ def create_database(path: Path, source_paths: dict[str, tuple[str, int, int]]) -
         connection.executescript(
             (PROJECT_ROOT / "storage/schema.sql").read_text(encoding="utf-8")
         )
+    apply_migrations(path, PROJECT_ROOT / "storage/migrations")
     writer = GraphWriter(path)
     for node_id, (source_path, line_start, line_end) in source_paths.items():
         writer.upsert_node(

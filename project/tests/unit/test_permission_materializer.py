@@ -11,6 +11,7 @@ from collectors.permission.model import (
     PermissionFactKind,
 )
 from graph.writer import GraphWriter, Node
+from workspace.schema_migrations import apply_migrations
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -51,6 +52,7 @@ def create_database(path: Path) -> None:
         connection.executescript(
             (PROJECT_ROOT / "storage/schema.sql").read_text(encoding="utf-8")
         )
+    apply_migrations(path, PROJECT_ROOT / "storage/migrations")
 
 
 def test_materializer_writes_all_exact_directions_and_evidence(tmp_path: Path) -> None:
@@ -96,6 +98,10 @@ def test_materializer_writes_all_exact_directions_and_evidence(tmp_path: Path) -
             ORDER BY e.edge_type
             """
         ).fetchall()
+        origin_count = connection.execute(
+            "SELECT COUNT(*) FROM fact_origin "
+            "WHERE capability='permission_semantics'"
+        ).fetchone()[0]
     endpoints = {row[0]: (row[1], row[2]) for row in rows}
     assert endpoints == {
         "ALLOWLISTS_PRIVILEGED_PERMISSION": ("ANDROID_PACKAGE", "PERMISSION"),
@@ -113,6 +119,7 @@ def test_materializer_writes_all_exact_directions_and_evidence(tmp_path: Path) -
         assert properties["repository"] == "frameworks/base"
         assert properties["marker"]
         assert revision == "a" * 40
+    assert origin_count >= len(PermissionFactKind)
 
 
 def test_missing_method_owner_becomes_diagnostic_not_dangling_edge(

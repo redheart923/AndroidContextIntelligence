@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+import hashlib
 from typing import Iterable
 
 from collectors.permission.model import (
@@ -11,7 +12,7 @@ from collectors.permission.model import (
     canonical_json,
     json_value,
 )
-from graph.writer import Edge, GraphWriter, Node, stable_id
+from graph.writer import Edge, GraphWriter, Node, OriginContext, stable_id
 
 
 PACKAGE_KINDS = {
@@ -87,6 +88,27 @@ def _missing_owner(fact: PermissionFact, message: str) -> PermissionDiagnostic:
     )
 
 
+def _origin(fact: PermissionFact) -> OriginContext:
+    evidence = fact.evidence
+    prefix = evidence.repository.rstrip("/") + "/"
+    relative_path = (
+        evidence.source_path[len(prefix):]
+        if evidence.source_path.startswith(prefix)
+        else evidence.source_path
+    )
+    input_hash = hashlib.sha256(
+        canonical_json(evidence.to_dict()).encode("utf-8")
+    ).hexdigest()
+    return OriginContext(
+        capability="permission_semantics",
+        repository=evidence.repository,
+        relative_path=relative_path,
+        input_hash=input_hash,
+        semantic_profile_version=evidence.parser_version,
+        evidence_kind=evidence.source_dialect,
+    )
+
+
 def materialize_permission_facts(
     writer: GraphWriter,
     facts: Iterable[PermissionFact],
@@ -98,6 +120,7 @@ def materialize_permission_facts(
 
     for fact in ordered:
         evidence = fact.evidence
+        origin = _origin(fact)
         permission_id = stable_id("PERMISSION", fact.permission_name)
         writer.upsert_node(
             Node(
@@ -111,7 +134,8 @@ def materialize_permission_facts(
                 line_end=evidence.line_end,
                 extractor=evidence.parser,
                 source_revision=evidence.source_revision,
-            )
+            ),
+            origin=origin,
         )
 
         if fact.kind is PermissionFactKind.DECLARES_PERMISSION:
@@ -125,7 +149,8 @@ def materialize_permission_facts(
                     source_path=evidence.source_path,
                     extractor=evidence.parser,
                     source_revision=evidence.source_revision,
-                )
+                ),
+                origin=origin,
             )
         elif fact.kind in PACKAGE_KINDS:
             if not fact.package_name:
@@ -140,7 +165,8 @@ def materialize_permission_facts(
                     qualified_name=fact.package_name,
                     extractor=evidence.parser,
                     source_revision=evidence.source_revision,
-                )
+                ),
+                origin=origin,
             )
         elif fact.kind in METHOD_KINDS:
             source_id = fact.owner_node_id or ""
@@ -165,7 +191,8 @@ def materialize_permission_facts(
                 line_end=evidence.line_end,
                 extractor=evidence.parser,
                 source_revision=evidence.source_revision,
-            )
+            ),
+            origin=origin,
         )
         counts[fact.kind.value] += 1
 
