@@ -349,10 +349,12 @@ def first_pass(
     kind_map: dict[str, str] | None = None,
     repository: str = "unknown",
     source_revision: str = "unknown",
+    origin_input_map: dict | None = None,
 ) -> tuple[int, int]:
     active_kind_map = kind_map if kind_map is not None else KIND_MAP
 
-    writer = GraphWriter(db_path, source_revision=source_revision)
+    from workspace.origin_inputs import writer_for_inputs
+    writer = writer_for_inputs(db_path, origin_input_map, source_revision=source_revision)
     imported = 0
     skipped = 0
 
@@ -433,6 +435,9 @@ def first_pass(
 
             imported += 1
 
+    except Exception:
+        writer.c.rollback()
+        raise
     finally:
         writer.close()
 
@@ -446,11 +451,13 @@ def second_pass(
     kind_map: dict[str, str] | None = None,
     owner_kind_map: dict[str, str] | None = None,
     source_revision: str = "unknown",
+    origin_input_map: dict | None = None,
 ) -> tuple[int, int]:
     active_kind_map = kind_map if kind_map is not None else KIND_MAP
     active_owner_kind_map = owner_kind_map if owner_kind_map is not None else OWNER_KIND_MAP
     owner_ids = collect_owner_ids(db_path, active_owner_kind_map)
-    writer = GraphWriter(db_path, source_revision=source_revision)
+    from workspace.origin_inputs import writer_for_inputs
+    writer = writer_for_inputs(db_path, origin_input_map, source_revision=source_revision)
     inserted = 0
     missing_owner = 0
 
@@ -521,6 +528,9 @@ def second_pass(
             )
             inserted += 1
 
+    except Exception:
+        writer.c.rollback()
+        raise
     finally:
         writer.close()
 
@@ -535,7 +545,11 @@ def main() -> int:
     parser.add_argument("--language", choices=["java", "kotlin"], default="java")
     parser.add_argument("--repository", default="unknown")
     parser.add_argument("--source-revision", default="unknown")
+    parser.add_argument("--origin-capability")
+    parser.add_argument("--origin-input-map", type=Path)
     args = parser.parse_args()
+    from workspace.origin_inputs import load_origin_inputs
+    origin_input_map = load_origin_inputs(args.origin_input_map, args.origin_capability)
 
     kind_map = KOTLIN_KIND_MAP if args.language == "kotlin" else KIND_MAP
     owner_kind_map = KOTLIN_OWNER_KIND_MAP if args.language == "kotlin" else OWNER_KIND_MAP
@@ -547,6 +561,7 @@ def main() -> int:
         kind_map=kind_map,
         repository=args.repository,
         source_revision=args.source_revision,
+        origin_input_map=origin_input_map,
     )
     owner_edges, missing_owner = second_pass(
         args.ctags_jsonl,
@@ -555,6 +570,7 @@ def main() -> int:
         kind_map=kind_map,
         owner_kind_map=owner_kind_map,
         source_revision=args.source_revision,
+        origin_input_map=origin_input_map,
     )
 
     print(
