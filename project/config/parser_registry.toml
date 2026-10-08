@@ -128,3 +128,66 @@ capabilities = ["permission_semantics"]
 permission_semantics = "semantic"
 [parsers.xml.capability_evidence]
 permission_semantics = ["edge_type:DECLARES_PERMISSION", "edge_type:REQUESTS_PERMISSION", "edge_type:ALLOWLISTS_PRIVILEGED_PERMISSION", "edge_type:DENIES_PRIVILEGED_PERMISSION", "edge_type:DEFAULT_GRANTS_PERMISSION"]
+
+[incremental]
+identity_codec_version = "fact-uri/v1"
+
+[incremental.capabilities.java_symbols]
+incremental_scope = "file"
+source_languages = ["java"]
+dependency_capabilities = []
+semantic_profile_version = "java-symbols/v1"
+
+[incremental.capabilities.kotlin_symbols]
+incremental_scope = "file"
+source_languages = ["kotlin"]
+dependency_capabilities = []
+semantic_profile_version = "kotlin-symbols/v1"
+
+[incremental.capabilities.java_inheritance]
+incremental_scope = "repository"
+source_languages = ["java"]
+dependency_capabilities = ["java_symbols"]
+semantic_profile_version = "java-inheritance/v1"
+
+[incremental.capabilities.aidl_binder]
+incremental_scope = "capability"
+source_languages = ["aidl", "java"]
+dependency_capabilities = ["java_symbols"]
+semantic_profile_version = "aidl-binder/v1"
+
+[incremental.capabilities.service_registration]
+incremental_scope = "repository"
+source_languages = ["java", "kotlin"]
+dependency_capabilities = ["java_symbols", "kotlin_symbols"]
+semantic_profile_version = "service-registration/v1"
+
+[incremental.capabilities.permission_semantics]
+incremental_scope = "capability"
+source_languages = ["java", "kotlin", "xml"]
+dependency_capabilities = ["java_symbols", "kotlin_symbols"]
+semantic_profile_version = "permission-semantics/v1"
+
+[incremental.capabilities.native_symbols]
+incremental_scope = "file"
+source_languages = ["c", "cpp", "rust", "blueprint"]
+dependency_capabilities = ["soong_build_graph"]
+semantic_profile_version = "native-symbols/v1"
+
+[incremental.capabilities.jni_bindings]
+incremental_scope = "capability"
+source_languages = ["java", "kotlin", "c", "cpp", "rust", "blueprint"]
+dependency_capabilities = ["native_symbols", "soong_build_graph"]
+semantic_profile_version = "jni-bindings/v1"
+
+[incremental.capabilities.soong_build_graph]
+incremental_scope = "capability"
+source_languages = ["blueprint"]
+dependency_capabilities = []
+semantic_profile_version = "soong-build/v1"
+
+[incremental.capabilities.call_graph]
+incremental_scope = "capability"
+source_languages = ["java", "kotlin"]
+dependency_capabilities = ["java_symbols", "kotlin_symbols"]
+semantic_profile_version = "codeql-call-dataflow/v1"
