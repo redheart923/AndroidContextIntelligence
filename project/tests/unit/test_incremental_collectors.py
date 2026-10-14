@@ -86,6 +86,32 @@ def test_aidl_request_is_promoted_to_capability_scope() -> None:
     assert value.paths == ()
 
 
+def test_binder_links_see_declarations_in_same_transaction(tmp_path: Path) -> None:
+    from collectors.binder.aidl_binder_importer import (
+        parse_aidl, build_simple_name_index, parse_java_binder_implementations,
+        import_aidl_interfaces, import_binder_relations,
+    )
+    from graph.writer import GraphWriter, Node
+
+    root = tmp_path / "aosp"
+    root.mkdir()
+    java = root / "A.java"
+    java.write_text("package demo; class A extends IThing.Stub {}")
+    aidl = root / "IThing.aidl"
+    aidl.write_text("package demo; interface IThing { void run(); }")
+    interface = parse_aidl(aidl)
+    relations = parse_java_binder_implementations(java, build_simple_name_index([interface]))
+    path = database(tmp_path)
+    writer = GraphWriter(path)
+    try:
+        writer.upsert_node(Node(node_id="JAVA_CLASS:demo.A", node_type="JAVA_CLASS",
+                                display_name="A", qualified_name="demo.A"))
+        import_aidl_interfaces(writer, [interface], root)
+        assert import_binder_relations(writer, path, relations, root) == (1, 0)
+    finally:
+        writer.close()
+
+
 def test_java_file_request_does_not_parse_unrelated_repository(tmp_path: Path) -> None:
     root, _, _ = fixture(tmp_path)
     other = root / "vendor/B.java"
@@ -128,3 +154,49 @@ def test_collector_rejects_source_changed_since_snapshot(tmp_path: Path) -> None
                               CollectorExecutionContext(path, plan, snapshot, tmp_path / "raw", None))
     with sqlite3.connect(path) as connection:
         assert connection.execute("SELECT COUNT(*) FROM node").fetchone() == (0,)
+
+
+def test_aidl_adapter_tracks_cross_repository_link_inputs(tmp_path: Path) -> None:
+    root = tmp_path / "aosp"
+    java = root / "impl/A.java"
+    aidl = root / "api/IThing.aidl"
+    java.parent.mkdir(parents=True)
+    aidl.parent.mkdir()
+    java.write_text("package demo; class A extends IThing.Stub {}")
+    aidl.write_text("package demo; interface IThing { void run(); }")
+    files = tuple(FileState(repo, name, f"{repo}/{name}", language, source.stat().st_size,
+                            hashlib.sha256(source.read_bytes()).hexdigest(), "rev")
+                  for repo, name, language, source in (
+                      ("impl", "A.java", "java", java), ("api", "IThing.aidl", "aidl", aidl)))
+    plan = WorkspacePlan(str(root), tuple(RepositorySpec(repo, repo, True) for repo in ("impl", "api")),
+                         (), ())
+    snapshot = SourceSnapshot(1, "snapshot", "partial", False, "platform", (), files, ())
+    path = database(tmp_path)
+    context = CollectorExecutionContext(path, plan, snapshot, tmp_path / "raw", None)
+    run_collector_request(CollectorRequest("java_symbols", "capability", (), ()), context)
+
+    result = run_collector_request(CollectorRequest("aidl_binder", "file", ("api",), ("IThing.aidl",)), context)
+
+    assert result.observed_paths == ("api/IThing.aidl", "impl/A.java")
+    assert result.status == "complete"
+    assert validate_origin_coverage(path, ["aidl_binder"]).capabilities["aidl_binder"].status == "complete"
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT from_node_id, to_node_id FROM edge WHERE edge_type='IMPLEMENTS_BINDER'").fetchall() == [
+            ("JAVA_CLASS:demo.A", "AIDL_INTERFACE:demo.IThing")]
+        from workspace.fact_origin import fact_uri
+        edge_id = connection.execute("SELECT edge_id FROM edge WHERE edge_type='IMPLEMENTS_BINDER'").fetchone()[0]
+        assert connection.execute(
+            "SELECT DISTINCT repository, relative_path FROM fact_origin WHERE capability='aidl_binder' "
+            "AND fact_uri=? ORDER BY repository", (fact_uri("edge", edge_id),)
+        ).fetchall() == [("api", "IThing.aidl"), ("impl", "A.java")]
+
+    # A global recompute removes the conjunction even though its Java input survives.
+    aidl.unlink()
+    remaining = SourceSnapshot(1, "snapshot2", "partial", False, "platform", (), (files[0],), ())
+    run_collector_request(CollectorRequest("aidl_binder", "capability", (), ()),
+                          CollectorExecutionContext(path, plan, remaining, tmp_path / "raw", None))
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM edge WHERE edge_type='IMPLEMENTS_BINDER'").fetchone() == (0,)
+        assert connection.execute("SELECT COUNT(*) FROM node WHERE node_id='AIDL_INTERFACE:demo.IThing'").fetchone() == (0,)
+        assert connection.execute("SELECT COUNT(*) FROM node WHERE node_id='JAVA_CLASS:demo.A'").fetchone() == (1,)
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []

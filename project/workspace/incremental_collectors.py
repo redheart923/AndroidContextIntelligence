@@ -141,7 +141,77 @@ def _run_symbols(request: CollectorRequest, context: CollectorExecutionContext) 
                            int(count), 0, 0, "complete")
 
 
-COLLECTORS = {"java_symbols": _run_symbols, "kotlin_symbols": _run_symbols}
+def _run_aidl(request: CollectorRequest, context: CollectorExecutionContext) -> CollectorResult:
+    from collectors.binder.aidl_binder_importer import (
+        parse_aidl, build_simple_name_index, parse_java_binder_implementations,
+        import_aidl_interfaces, import_binder_relations,
+    )
+    from .origin_inputs import SourceOriginWriter
+    from .incremental_validation import OriginSelector, revoke_origins
+
+    files = tuple(sorted(
+        (*_selected_files(request, context, "aidl"), *_selected_files(request, context, "java")),
+        key=lambda item: item.workspace_path,
+    ))
+    root = Path(context.workspace_plan.aosp_root)
+    physical = {item.workspace_path: _physical_path(item, context) for item in files}
+
+    def verify_inputs() -> None:
+        for item in files:
+            if hashlib.sha256(physical[item.workspace_path].read_bytes()).hexdigest() != item.content_hash:
+                raise ValueError(f"source changed since snapshot: {item.workspace_path}")
+
+    verify_inputs()
+    interfaces = []
+    diagnostics = []
+    for item in files:
+        if item.language != "aidl":
+            continue
+        try:
+            interfaces.append(parse_aidl(physical[item.workspace_path]))
+        except ValueError as error:
+            # Unsupported declarations are still reported; never claim complete parsing.
+            diagnostics.append({"path": item.workspace_path, "reason": str(error)})
+    index = build_simple_name_index(interfaces)
+    relations = [relation for item in files if item.language == "java"
+                 for relation in parse_java_binder_implementations(physical[item.workspace_path], index)]
+    verify_inputs()
+    inputs = {"schema_version": 1, "capability": request.capability, "files": {
+        normalize_path(str(physical[item.workspace_path]), root): {
+            "repository": item.repository, "relative_path": item.relative_path,
+            "sha256": item.content_hash,
+        } for item in files
+    }}
+    writer = SourceOriginWriter(context.database, inputs)
+    try:
+        writer.c.execute("BEGIN")
+        revoke_origins(writer.c, [OriginSelector(request.capability)])
+        import_aidl_interfaces(writer, interfaces, root)
+        origins: dict[str, tuple] = {}
+        for interface in interfaces:
+            source = normalize_path(str(interface.source_path), root)
+            origins[interface.qualified_name] = (*origins.get(interface.qualified_name, ()), writer.origins[source])
+        inserted, unresolved = import_binder_relations(writer, context.database, relations, root, origins)
+        verify_inputs()
+        count = writer.c.execute("SELECT COUNT(DISTINCT fact_uri) FROM fact_origin WHERE capability=?",
+                                 (request.capability,)).fetchone()[0]
+    except BaseException:
+        writer.c.rollback()
+        raise
+    finally:
+        writer.close()
+    context.raw_root.mkdir(parents=True, exist_ok=True)
+    (context.raw_root / "aidl-binder-report.json").write_text(json.dumps({
+        "interfaces": len(interfaces), "binder_relations": inserted,
+        "unresolved": unresolved, "diagnostics": diagnostics,
+    }, sort_keys=True), encoding="utf-8")
+    return CollectorResult((request.capability,), tuple(item.workspace_path for item in files),
+                           count, len(relations), unresolved + len(diagnostics),
+                           "degraded" if unresolved or diagnostics else "complete")
+
+
+COLLECTORS = {"java_symbols": _run_symbols, "kotlin_symbols": _run_symbols,
+              "aidl_binder": _run_aidl}
 
 
 def run_collector_request(request: CollectorRequest,

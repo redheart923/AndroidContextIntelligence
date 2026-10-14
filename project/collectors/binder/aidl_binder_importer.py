@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
-from graph.writer import Edge, GraphWriter, Node, stable_id
+from graph.writer import Edge, GraphWriter, Node, OriginContext, stable_id
 
 
 PACKAGE_RE = re.compile(
@@ -418,47 +418,49 @@ def import_binder_relations(
     db_path: Path,
     relations: Iterable[BinderImplementation],
     source_root: Path,
+    declaration_origins: dict[str, tuple[OriginContext, ...]] | None = None,
 ) -> tuple[int, int]:
     inserted = 0
     unresolved = 0
 
-    with sqlite3.connect(db_path) as connection:
-        for relation in relations:
-            implementation_id = stable_id(
-                "JAVA_CLASS",
-                relation.implementation_qname,
-            )
-            aidl_id = stable_id(
-                "AIDL_INTERFACE",
-                relation.aidl_qname,
-            )
+    # Use the writer's transaction: declarations may not be committed yet.
+    connection = writer.c
+    for relation in relations:
+        implementation_id = stable_id(
+            "JAVA_CLASS", relation.implementation_qname,
+        )
+        aidl_id = stable_id(
+            "AIDL_INTERFACE", relation.aidl_qname,
+        )
 
-            if not node_exists(connection, implementation_id):
-                unresolved += 1
-                continue
+        if not node_exists(connection, implementation_id):
+            unresolved += 1
+            continue
 
-            if not node_exists(connection, aidl_id):
-                unresolved += 1
-                continue
+        if not node_exists(connection, aidl_id):
+            unresolved += 1
+            continue
 
-            source_path = normalize_source_path(
-                relation.source_path,
-                source_root,
-            )
+        source_path = normalize_source_path(
+            relation.source_path, source_root,
+        )
 
-            writer.upsert_edge(
-                Edge(
-                    edge_type="IMPLEMENTS_BINDER",
-                    from_node_id=implementation_id,
-                    to_node_id=aidl_id,
-                    properties={
-                        "pattern": "extends_aidl_stub",
-                    },
-                    source_path=source_path,
-                    extractor="binder-implementation-v0.1",
-                )
-            )
-            inserted += 1
+        edge = Edge(
+            edge_type="IMPLEMENTS_BINDER",
+            from_node_id=implementation_id,
+            to_node_id=aidl_id,
+            properties={"pattern": "extends_aidl_stub"},
+            source_path=source_path,
+            extractor="binder-implementation-v0.1",
+        )
+        writer.upsert_edge(edge)
+        if declaration_origins is not None:
+            origins = declaration_origins.get(relation.aidl_qname, ())
+            if not origins:
+                raise ValueError(f"missing AIDL declaration origin: {relation.aidl_qname}")
+            for origin in origins:
+                writer.upsert_edge(edge, origin=origin)
+        inserted += 1
 
     return inserted, unresolved
 
