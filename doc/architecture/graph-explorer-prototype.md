@@ -19,3 +19,12 @@
 不复制完整源码文件，但属性可能包含签名和 Ctags pattern 片段。导出仍按源码敏感性管理；`.local.json` 与网页 `artifacts/` 被 Git 忽略，不随站点代码发布。页面不调用 fetch、WebSocket 或任何图谱上传服务；CSP `connect-src 'none'` 限制页面连接。清空通过刷新释放该页面数据。
 
 未可靠绑定图谱 snapshot_id 时显示“未提供”，不声称证明了快照一致性。普通提取器边不升级为精确调用/运行时证据。正式后续架构继续参见 `internal-web-analysis-platform-extension.md`，该完整平台仍未实现。
+
+## 2026-11-09 阶段验证
+
+- 实际 WSL AMS 子图导出并浏览：6 节点、5 关系；文件留在本机 `web/graph-explorer/artifacts/ams.local.json`，不进入 Git 或 Sites 源码。
+- 浏览器验证：本地载入、搜索、切换起点、展开、类型过滤、点击 Binder 连线查看证据、拖动、缩放、桌面/窄屏布局。
+- 独立审查发现可见节点上限不足以限制边渲染量；已加入 400 边上限、拖动局部更新、持续遗漏提示，并修复平行边重复计算遗漏节点。对应两个回归测试先失败、后通过。
+- 明确标注的压力夹具：121 节点、2400 边，实际 DOM 为 80 节点/400 边，持续显示 41 个未展开节点、1180 条未绘制关系。夹具不自动载入、不混作真实图谱。
+- 合并 main 后：Node 测试 6 项、仓库级测试 60 项、项目测试 394 项通过。
+- Sites 最终源码提交 `95c026dceedad17978e96bfeb3a892595e87f4a5` 的私有部署已由发布服务确认 `succeeded`。地址：https://android-context-graph-explorer.exquisitecupcake2.chatgpt.site 。当前内置浏览器访问时被 Cloudflare 拦截，因此没有声称完成线上浏览器交互验收；本地浏览器交互已验证。
