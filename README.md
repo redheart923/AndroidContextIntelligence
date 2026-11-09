@@ -4,6 +4,8 @@ Android Context Intelligence 使用确定性程序分析，把 AOSP 源码转换
 
 本仓库已经改为“可读规范源码 + 薄安装器”结构。`project/` 是唯一实现源码，`~/android-context-intelligence` 只是可丢弃的 WSL 部署目录。
 
+交互式图谱浏览器原型：见 [使用说明](web/graph-explorer/README.md)。可只读导出 SQLite 子图，并在浏览器本地搜索、展开、筛选关系和查看源码来源；不上传图谱，也不替代长期规划中的内网查询平台。
+
 ## 1. 仓库结构与实现原理
 
 ```text

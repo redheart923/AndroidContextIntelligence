@@ -32,19 +32,19 @@ export function expand(graph, visible, id, types, limit = 80) {
   const result = new Set(visible);
   if (!graph.nodes.has(id)) return {ids: result, omitted: 0};
   result.add(id);
-  let omitted = 0;
+  const omitted = new Set();
   for (const edge of graph.adjacency.get(id)) {
     if (!types.has(edge.edge_type)) continue;
     const other = edge.from_node_id === id ? edge.to_node_id : edge.from_node_id;
     if (result.has(other)) continue;
-    if (result.size >= limit) { omitted++; continue; }
+    if (result.size >= limit) { omitted.add(other); continue; }
     result.add(other);
   }
-  return {ids: result, omitted};
+  return {ids: result, omitted: omitted.size};
 }
 
 export function visibleEdges(graph, ids, types) {
-  return graph.edges.filter(e => ids.has(e.from_node_id) && ids.has(e.to_node_id) && types.has(e.edge_type));
+  return graph.edges.filter(e => ids.has(e.from_node_id) && ids.has(e.to_node_id) && types.has(e.edge_type)).slice(0,400);
 }
 
 export function layout(graph, ids, root, types) {
