@@ -12,6 +12,7 @@ data/
 *.db-shm
 *.jsonl
 *.actual
+*.local.json
 *.testproj/
 
 # Local archives and transient backups

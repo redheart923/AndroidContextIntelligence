@@ -1,0 +1,5 @@
+.openai/execution-profile.json
+.openai/install-report.json
+*.local.json
+node_modules/
+artifacts/
