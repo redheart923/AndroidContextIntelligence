@@ -27,6 +27,7 @@ def relative_paths(root: Path) -> tuple[str, ...]:
 
 def test_payload_contract_declares_canonical_project_entries() -> None:
     assert PAYLOAD_DIRECTORIES == (
+        "admin_console",
         "codeql",
         "collectors",
         "config",
@@ -51,6 +52,14 @@ def test_payload_contract_includes_codeql_pack() -> None:
     paths = relative_paths(Path(__file__).resolve().parents[1] / "project")
     assert "codeql/qlpack.yml" in paths
     assert "codeql/queries/CallSites.ql" in paths
+
+
+def test_payload_includes_local_console_without_runtime_state() -> None:
+    paths = relative_paths(Path(__file__).resolve().parents[1] / "project")
+    assert "admin_console/cli.py" in paths
+    assert "admin_console/static/index.html" in paths
+    assert "admin_console/static/app.js" in paths
+    assert not any("admin.sqlite" in path for path in paths)
 
 
 def test_iter_payload_files_returns_only_managed_files_in_stable_order(

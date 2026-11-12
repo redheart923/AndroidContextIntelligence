@@ -10,6 +10,7 @@ from typing import Any
 
 
 PAYLOAD_DIRECTORIES = (
+    "admin_console",
     "codeql",
     "collectors",
     "config",

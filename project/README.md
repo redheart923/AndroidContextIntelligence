@@ -253,3 +253,14 @@ The atomic report is `data/raw/native-pipeline-report.json`; typed raw facts are
 under `data/raw/native`, `data/raw/build`, and `data/raw/interop`. This release
 does not claim full-AOSP, generated Soong/Ninja, or precision native
 call/dataflow acceptance.
+# WSL 本地管理台
+
+```bash
+source .venv/bin/activate
+python -m admin_console.cli --project-root "$PWD" --allow-root /home/ts/aosp
+```
+
+打开终端打印的一次性 localhost 入口；在页面登记源码和 APK/JAR 所在的 WSL 目录，运行预检后排队构建。无文件上传、无云端 API、无第三方前端资源。Ctrl+C 停止。工具安装仍在终端手动进行。
+
+任务状态位于 `data/admin/`；服务重启将遗留运行任务标记 interrupted，检查旧构建后可增加 `--resume-queue`。多个项目须使用不同安装根。当前登记目录按部分源码分析；完整分片包、历史回滚和裸反编译目录 provenance 适配尚未开放。
+

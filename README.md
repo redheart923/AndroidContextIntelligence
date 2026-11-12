@@ -495,3 +495,7 @@ bash scripts/rebuild_all.sh \
 实现边界见 [设计](doc/designs/2026-08-25-native-jni-build-static-graph-v01-design.md)、
 [计划](doc/plans/2026-08-25-native-jni-build-static-graph-v01-plan.md) 和
 [验收](doc/reviews/2026-08-25-native-jni-build-static-graph-v01-acceptance.md)。
+# 本地构图管理台
+
+轻量 WSL 管理台的部署、启动、目录登记、安全边界和命令见 [使用说明](doc/architecture/local-admin-console.md)。运行入口为 `python -m admin_console.cli`，随规范 payload 安装，不需要 Sites 或上传代码数据。
+
