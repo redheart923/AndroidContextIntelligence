@@ -217,6 +217,13 @@ VENDOR_MANIFEST="$STAGED_WORKSPACE/vendor-artifacts.json"
 SCOPE_REPORT="$STAGED_WORKSPACE/source-scope-validation.json"
 SOURCE_PROVENANCE="$STAGED_WORKSPACE/source-provenance.json"
 
+admin_event() {
+    if [[ -n "${ADMIN_EVENT_FILE:-}" && -n "${ADMIN_JOB_ID:-}" ]]; then
+        python -m workspace.build_events "$1" "$2" "$(basename "$STAGING")"
+    fi
+}
+admin_event discover started
+
 python -m workspace.cli \
     --config "$SOURCE_CONFIG" \
     --local-config "$LOCAL_CONFIG" \
@@ -229,6 +236,7 @@ python -m workspace.source_scope_validation preflight \
     --output "$SCOPE_REPORT"
 
 sqlite3 "$STAGED_DB" < "$PROJECT_ROOT/storage/schema.sql"
+admin_event discover completed
 
 python -m workspace.schema_migrations \
     --db "$STAGED_DB" \
@@ -241,6 +249,7 @@ python -m workspace.vendor_artifacts prepare \
     --data-root "$PROJECT_ROOT/data" \
     --report "$VENDOR_MANIFEST"
 
+admin_event symbols started
 python -m workspace.pipeline java \
     --plan "$PLAN" \
     --db "$STAGED_DB" \
@@ -251,17 +260,23 @@ python -m workspace.pipeline kotlin \
     --db "$STAGED_DB" \
     --ctags-dir "$STAGED_RAW/ctags"
 
+admin_event symbols completed
+admin_event aidl_binder started
 python -m workspace.multi_aidl \
     --plan "$PLAN" \
     --db "$STAGED_DB" \
     --report "$STAGED_RAW/aidl/aidl-binder-report.json"
 
+admin_event aidl_binder completed
+admin_event inheritance started
 python -m workspace.pipeline inheritance \
     --plan "$PLAN" \
     --db "$STAGED_DB" \
     --ctags-dir "$STAGED_RAW/ctags" \
     --report-dir "$STAGED_RAW/inheritance"
 
+admin_event inheritance completed
+admin_event vendor started
 python -m workspace.multi_vendor \
     --manifest "$VENDOR_MANIFEST" \
     --db "$STAGED_DB" \
@@ -269,12 +284,16 @@ python -m workspace.multi_vendor \
     --ctags-dir "$STAGED_RAW/vendor" \
     --report "$STAGED_RAW/vendor/vendor-import-report.json"
 
+admin_event vendor completed
+admin_event service started
 python -m workspace.multi_service \
     --plan "$PLAN" \
     --db "$STAGED_DB" \
     --cache-dir "$SERVICE_CACHE" \
     --report "$STAGED_RAW/service/service-registration-report.json"
 
+admin_event service completed
+admin_event permission started
 python -m workspace.multi_permission \
     --plan "$PLAN" \
     --db "$STAGED_DB" \
@@ -289,6 +308,8 @@ python -m workspace.pipeline annotate \
     --db "$STAGED_DB"
 
 NATIVE_PIPELINE_REPORT="$STAGED_RAW/native-pipeline-report.json"
+admin_event permission completed
+admin_event native started
 python -m workspace.native_pipeline \
     --db "$STAGED_DB" \
     --plan "$PLAN" \
@@ -297,6 +318,8 @@ python -m workspace.native_pipeline \
     "${NATIVE_STRICT[@]}"
 
 CODEQL_REPORT="$STAGED_RAW/codeql/call-dataflow-report.json"
+admin_event native completed
+admin_event codeql started
 CORRECTION_REPORT="$STAGED_WORKSPACE/correction-application-report.json"
 CALL_DATAFLOW_REPORT="$STAGED_WORKSPACE/call-dataflow-validation.json"
 
@@ -325,6 +348,8 @@ else
         --correction-report "$CORRECTION_REPORT"
 fi
 
+admin_event codeql completed
+admin_event validation started
 python -m workspace.correction_replay \
     --db "$STAGED_DB" \
     --corrections-dir "$CORRECTIONS_DIR" \
@@ -442,10 +467,13 @@ python -m workspace.build_publish prepare \
     --verified-at "$VERIFIED_AT" \
     "${HISTORY_ARGS[@]}"
 
+admin_event validation completed
+admin_event publish started
 python -m workspace.build_publish publish \
     --staging "$STAGING"
 
 PUBLISHED=1
+admin_event publish completed
 trap - EXIT INT TERM
 
 printf 'Workspace coverage:\n'
