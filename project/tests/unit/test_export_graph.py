@@ -14,6 +14,9 @@ def graph_db(tmp_path: Path) -> Path:
             connection.execute("INSERT INTO node(node_id,node_type,qualified_name,display_name,extractor,extractor_version,status,updated_at) VALUES(?,?,?,?,?,?,?,?)", (node_id,"JAVA_CLASS",qname,qname,"fixture","1",status,"fixture"))
         for edge_id, target in (("e1", "base"), ("e2", "hidden")):
             connection.execute("INSERT INTO edge(edge_id,edge_type,from_node_id,to_node_id,extractor,extractor_version,updated_at,source_path,line_start) VALUES(?,?,?,?,?,?,?,?,?)", (edge_id,"EXTENDS","child",target,"fixture","1","fixture","demo/Child.java",4))
+    # sqlite3's context manager commits but does not close. An unreachable WAL
+    # writer could otherwise checkpoint during the later byte comparison.
+    connection.close()
     return path
 
 
