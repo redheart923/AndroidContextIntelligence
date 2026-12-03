@@ -41,3 +41,13 @@ def test_policy_does_not_accept_empty_or_nonexistent_roots(tmp_path):
         PathPolicy(())
     with pytest.raises(ValueError):
         PathPolicy((tmp_path / "missing",))
+
+
+def test_registered_tree_rejects_escaping_artifact_symlink(tmp_path):
+    vendor = tmp_path / "vendor"
+    vendor.mkdir()
+    outside = tmp_path / "outside.apk"
+    outside.write_bytes(b"not a real apk")
+    (vendor / "input.apk").symlink_to(outside)
+    with pytest.raises(ValueError, match="symlink"):
+        PathPolicy((tmp_path,)).validate_tree(vendor)

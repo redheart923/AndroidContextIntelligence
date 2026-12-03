@@ -69,3 +69,21 @@ def test_pagination_has_no_duplicate_or_missing_jobs(tmp_path):
     second = store.list_jobs(limit=2, cursor=first["next_cursor"])
     assert [j["id"] for j in first["items"] + second["items"]] == [j["id"] for j in jobs]
     assert second["next_cursor"] is None
+
+
+def test_project_jobs_are_newest_first_without_other_project_hiding_them(tmp_path):
+    store = AdminStore(tmp_path / "state.sqlite")
+    one = tmp_path / "one"
+    two = tmp_path / "two"
+    one.mkdir()
+    two.mkdir()
+    a = store.create_project("A", str(one), [])
+    b = store.create_project("B", str(two), [])
+    for _ in range(101):
+        store.enqueue(a["id"], {})
+    older = store.enqueue(b["id"], {})
+    newer = store.enqueue(b["id"], {})
+    first = store.list_jobs(limit=1, project_id=b["id"], newest=True)
+    assert first["items"][0]["id"] == newer["id"]
+    second = store.list_jobs(limit=1, cursor=first["next_cursor"], project_id=b["id"], newest=True)
+    assert second["items"][0]["id"] == older["id"]

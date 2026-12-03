@@ -11,7 +11,7 @@ from admin_console.store import AdminStore
 @contextmanager
 def running_server(tmp_path):
     store = AdminStore(tmp_path / "admin/state.sqlite")
-    server = create_server(store, PathPolicy((tmp_path,)), port=0)
+    server = create_server(store, PathPolicy((tmp_path,)), port=0, trusted_install_roots=(tmp_path,))
     thread = threading.Thread(target=server.serve_forever)
     thread.start()
     try:
@@ -63,3 +63,6 @@ def test_api_creates_allowed_project_and_rejects_unknown_fields(tmp_path):
         project = json.loads(body)
         assert request(server, "POST", "/api/v1/jobs", {"project_id": project["id"], "command": "bad"}, headers)[0] == 400
         assert request(server, "POST", "/api/v1/projects", {"name": "Outside", "install_root": "/etc", "inputs": []}, headers)[0] == 400
+        untrusted = tmp_path / "untrusted-source"
+        untrusted.mkdir()
+        assert request(server, "POST", "/api/v1/projects", {"name": "Script", "install_root": str(untrusted), "inputs": []}, headers)[0] == 400

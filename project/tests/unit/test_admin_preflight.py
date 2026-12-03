@@ -1,6 +1,8 @@
 import os
 from pathlib import Path
 import tomllib
+import hashlib
+import json
 
 from admin_console.commands import build_command
 from admin_console.paths import PathPolicy
@@ -14,6 +16,7 @@ def installation(tmp_path):
     (root / "scripts/rebuild_all.sh").write_text("#!/bin/bash\n", encoding="utf-8")
     (root / ".venv/bin").mkdir(parents=True)
     (root / ".venv/bin/python").symlink_to(Path(os.sys.executable))
+    (root / ".android-context-installation.json").write_text(json.dumps({"schema_version": 1, "files": {"scripts/rebuild_all.sh": hashlib.sha256((root / "scripts/rebuild_all.sh").read_bytes()).hexdigest()}}))
     return root
 
 

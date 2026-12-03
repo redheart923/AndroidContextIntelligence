@@ -86,11 +86,18 @@ class AdminStore:
         with self.connect() as db:
             return self._decode(db.execute("SELECT * FROM job WHERE id=?", (identity,)).fetchone())
 
-    def list_jobs(self, limit=100, cursor=0):
+    def list_jobs(self, limit=100, cursor=0, *, project_id=None, newest=False):
         if type(limit) is not int or not 1 <= limit <= 100 or type(cursor) is not int or cursor < 0:
             raise ValueError("invalid pagination")
         with self.connect() as db:
-            rows = db.execute("SELECT * FROM job WHERE sequence>? ORDER BY sequence LIMIT ?", (cursor, limit + 1)).fetchall()
+            comparison = "(?=0 OR sequence<?)" if newest else "sequence>?"
+            params = [cursor, cursor] if newest else [cursor]
+            clause = ""
+            if project_id is not None:
+                clause = " AND project_id=?"
+                params.append(project_id)
+            order = "DESC" if newest else "ASC"
+            rows = db.execute(f"SELECT * FROM job WHERE {comparison}{clause} ORDER BY sequence {order} LIMIT ?", (*params, limit + 1)).fetchall()
         items = [self._decode(row) for row in rows[:limit]]
         return {"items": items, "next_cursor": items[-1]["sequence"] if len(rows) > limit else None}
 

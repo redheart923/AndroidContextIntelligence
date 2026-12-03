@@ -1,5 +1,6 @@
 """Resolve explicitly registered directories under operator-approved roots."""
 from pathlib import Path
+import os
 
 INPUT_KINDS = frozenset({"source_root", "vendor_artifacts", "decompiled_source", "codeql_database"})
 
@@ -27,3 +28,22 @@ class PathPolicy:
         if not resolved.is_dir() or not any(resolved.is_relative_to(root) for root in self.roots):
             raise ValueError("directory is outside allowed roots")
         return resolved
+
+    def validate_tree(self, root: Path) -> None:
+        """Reject static escaping symlinks, including artifact file symlinks.
+
+        This is a preflight barrier, not OS-level isolation against a hostile
+        local process changing files during a third-party parser invocation.
+        """
+        root = root.resolve(strict=True)
+        for directory, dirs, files in os.walk(root, followlinks=False, onerror=lambda exc: (_ for _ in ()).throw(exc)):
+            dirs[:] = [name for name in dirs if name not in {".git", ".repo", "out", "node_modules", "__pycache__"}]
+            for name in dirs + files:
+                path = Path(directory) / name
+                if path.is_symlink():
+                    try:
+                        target = path.resolve(strict=True)
+                    except (OSError, RuntimeError) as exc:
+                        raise ValueError(f"invalid input symlink: {path}") from exc
+                    if not target.is_relative_to(root):
+                        raise ValueError(f"input symlink escapes registered directory: {path}")

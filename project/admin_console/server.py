@@ -11,13 +11,15 @@ from .graph_queries import search_symbols, subgraph
 from .job_logs import read_log
 from .preflight import preflight
 from .security import LocalAuth
+from .build_results import job_view, publication_view
 
 STATIC = Path(__file__).parent / "static"
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/styles.css": ("styles.css", "text/css"), "/state.mjs": ("state.mjs", "text/javascript")}
 
 
-def create_server(store, policy, *, port=8766):
+def create_server(store, policy, *, port=8766, trusted_install_roots=()):
+    trusted = {str(Path(root).resolve(strict=True)) for root in trusted_install_roots}
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"
 
@@ -95,6 +97,8 @@ def create_server(store, policy, *, port=8766):
                     return self.reply(200, {"items": store.list_projects()})
                 self.fields(body, ("name", "install_root", "inputs"), ("name", "install_root", "inputs"))
                 policy.resolve(body["install_root"], kind="install_root")
+                if str(Path(body["install_root"]).resolve(strict=True)) not in trusted:
+                    raise ValueError("installation must be explicitly trusted at service startup")
                 validate_inputs(body["inputs"])
                 for item in body["inputs"]:
                     policy.resolve(item["path"], kind=item["kind"])
@@ -104,7 +108,10 @@ def create_server(store, policy, *, port=8766):
                 return self.reply(200, preflight(store.get_project(body["project_id"]), policy))
             if path == "/api/v1/jobs":
                 if not write:
-                    return self.reply(200, store.list_jobs(limit=int(query.get("limit", [100])[0]), cursor=int(query.get("cursor", [0])[0])))
+                    result = store.list_jobs(limit=int(query.get("limit", [100])[0]), cursor=int(query.get("cursor", [0])[0]),
+                                             project_id=query.get("project_id", [None])[0], newest=True)
+                    result["items"] = [job_view(job, store.path.parent / "jobs") for job in result["items"]]
+                    return self.reply(200, result)
                 self.fields(body, ("project_id",), ("project_id",))
                 project = store.get_project(body["project_id"])
                 checks = preflight(project, policy)
@@ -124,13 +131,18 @@ def create_server(store, policy, *, port=8766):
                 project = store.get_project(query["project_id"][0])
                 root = policy.resolve(project["install_root"], kind="install_root")
                 database = root / "data/android_context.db"
+                view = publication_view(root)
+                if path == "/api/v1/builds":
+                    return self.reply(200, view)
+                if not view["current"]:
+                    return self.reply(409, {"error": "no consistent published build; check recovery status", **view})
                 if path.endswith("/search"):
-                    return self.reply(200, search_symbols(database, query.get("q", [""])[0], query.get("cursor", [""])[0]))
+                    result = search_symbols(database, query.get("q", [""])[0], query.get("cursor", [""])[0])
+                    if result["build_id"] != view["current"]["build_id"]:
+                        raise ValueError("build changed during search; retry")
+                    return self.reply(200, result)
                 if path.endswith("/subgraph"):
                     return self.reply(200, subgraph(database, query["root"][0], expected_build_id=query.get("build_id", [None])[0]))
-                manifest = root / "data/workspace/build-manifest.json"
-                return self.reply(200, {"current": json.loads(manifest.read_text()) if manifest.is_file() else None,
-                                        "bundle_status": "unavailable", "rollback_available": False})
             self.reply(404, {"error": "endpoint not found"})
 
         def do_GET(self):

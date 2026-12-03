@@ -18,3 +18,13 @@ test('terminal jobs cannot be cancelled again', () => {
   assert.equal(canCancel('succeeded'), false);
   assert.equal(canCancel('interrupted'), false);
 });
+
+test('refresh keeps loaded historical pages and replaces current status', () => {
+  const state = new ViewState(); state.select('a');
+  state.mergeJobs([{id:'new',sequence:3,status:'running'}]);
+  state.mergeJobs([{id:'old',sequence:1,status:'failed'}]);
+  const result = state.mergeJobs([{id:'new',sequence:3,status:'succeeded'}]);
+  assert.deepEqual(result.map(j=>j.id), ['new','old']);
+  assert.equal(result[0].status,'succeeded');
+  state.select('b'); assert.equal(state.jobs.size,0);
+});

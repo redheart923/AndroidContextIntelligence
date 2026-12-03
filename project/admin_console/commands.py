@@ -48,7 +48,10 @@ def build_command(project: dict, job_dir: Path) -> tuple[list[str], dict[str, st
     vendor = next((i["path"] for i in inputs if i["kind"] == "vendor_artifacts"), None)
     # Prevent an unregistered default vendor-input directory from being scanned.
     if vendor is None:
-        empty_vendor = job_dir / "empty-vendor"
+        # Vendor importer deliberately forbids inputs under data/. Keep this
+        # generated empty input outside the graph data tree as well.
+        empty_vendor = root / ".cache/admin-empty-vendor" / job_dir.name
+        empty_vendor.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         empty_vendor.mkdir(mode=0o700)
         vendor = str(empty_vendor)
     argv += ["--vendor-input", vendor]

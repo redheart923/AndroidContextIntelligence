@@ -1,6 +1,8 @@
 """Read-only availability checks; never installs dependencies."""
 from pathlib import Path
 import shutil
+import hashlib
+import json
 
 from .commands import validate_inputs
 from .paths import PathPolicy
@@ -17,11 +19,20 @@ def preflight(project: dict, policy: PathPolicy, *, tool_paths: dict | None = No
         root = policy.resolve(project["install_root"], kind="install_root")
         valid = (root / "scripts/rebuild_all.sh").is_file() and (root / ".venv/bin/python").is_file()
         check("installation", "ready" if valid else "missing", str(root))
+        manifest_path = root / ".android-context-installation.json"
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            expected = manifest["files"]["scripts/rebuild_all.sh"]
+            actual = hashlib.sha256((root / "scripts/rebuild_all.sh").read_bytes()).hexdigest()
+            check("managed_installation", "ready" if manifest.get("schema_version") == 1 and expected == actual else "missing", "managed rebuild script integrity")
+        except (OSError, ValueError, KeyError, TypeError):
+            check("managed_installation", "missing", "deploy with setup.sh before registering this installation")
     except ValueError as exc:
         check("installation", "missing", str(exc))
     for item in project["inputs"]:
         try:
             path = policy.resolve(item["path"], kind=item["kind"])
+            policy.validate_tree(path)
             check(item["kind"], "ready", str(path))
         except ValueError as exc:
             check(item["kind"], "missing", str(exc))

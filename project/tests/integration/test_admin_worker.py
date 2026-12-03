@@ -24,6 +24,12 @@ def test_result_requires_own_publish_event_and_matching_identity(tmp_path):
     job = {"id": "job-one", "events": str(events)}
     project = {"install_root": str(root)}
     assert not inspect_result(project, job, 0)["published"]
+    # Shell may be interrupted after commit but before publish/completed event.
+    events.write_text(json.dumps({"job_id": "job-one", "build_id": "build-one", "phase": "discover", "state": "started", "schema_version": 1}) + "\n")
+    assert inspect_result(project, job, 143)["published"]
+    (root / "data/.publish-journal.json").write_text("{}")
+    assert not inspect_result(project, job, 0)["published"]
+    (root / "data/.publish-journal.json").unlink()
     events.write_text(json.dumps({"job_id": "someone-else", "build_id": "build-one", "phase": "publish", "state": "completed"}) + "\n")
     assert not inspect_result(project, job, 0)["published"]
     events.write_text(json.dumps({"job_id": "job-one", "build_id": "build-one", "phase": "publish", "state": "completed", "schema_version": 1}) + "\n")
@@ -72,3 +78,13 @@ def test_log_reads_are_bounded_and_report_truncation(tmp_path):
     result = read_log(path, 0)
     assert len(result["text"]) == 65536
     assert result["has_more"]
+
+
+def test_deleted_unrelated_install_does_not_kill_worker(tmp_path, monkeypatch):
+    store = AdminStore(tmp_path / "state.sqlite")
+    deleted = tmp_path / "deleted"
+    deleted.mkdir()
+    store.create_project("Gone", str(deleted), [])
+    deleted.rmdir()
+    worker = Worker(store, PathPolicy((tmp_path,)))
+    assert worker.run_once() is False

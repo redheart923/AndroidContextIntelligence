@@ -22,7 +22,28 @@ $('#project').onchange = selectProject;
 $('#register').onsubmit = guarded(async () => { const form = new FormData($('#register')); const inputs = String(form.get('sources')).split('\n').map(s=>s.trim()).filter(Boolean).map(path=>({kind:'source_root',path})); for (const [field, kind] of [['vendor','vendor_artifacts'],['codeql','codeql_database']]) { const path=String(form.get(field)).trim(); if(path) inputs.push({kind,path}); } const project=await api('projects',{name:form.get('name'),install_root:form.get('install_root'),inputs}); state.select(project.id); await projects(); selectProject(); message('项目已登记。先检查环境，再启动构建。'); });
 $('#preflight').onclick = guarded(async () => { projectQuery(); const ticket=state.ticket(); const result=await api('preflight',{project_id:state.project}); if(!state.accept(ticket)) return; $('#checks').replaceChildren(); for(const check of result.checks) { const row=node('div',undefined,'check'); row.append(node('span',check.name+' · '+check.detail),node('span',check.status,'status')); $('#checks').append(row); } $('#enqueue').disabled=result.blocking; message(result.blocking?'环境检查未通过，请先处理缺失项。':result.degraded?'可以构建，但有能力降级；请检查详情。':'环境检查通过。'); });
 $('#enqueue').onclick = guarded(async () => { projectQuery(); const job=await api('jobs',{project_id:state.project}); message('任务已排队：'+job.id); tab('tasks'); await jobs(); });
-async function jobs(append=false) { const ticket=state.ticket(); const result=await api('jobs?limit=100'+(append&&jobsCursor?'&cursor='+jobsCursor:'')); if(!state.accept(ticket)) return; if(!append) $('#jobs').replaceChildren(); for(const job of result.items.filter(j=>!state.project||j.project_id===state.project)) { const row=node('div',undefined,'job'); const summary=node('span',job.id); summary.append(node('small',job.status+' · '+job.updated_at)); const controls=node('div',undefined,'actions'); const logs=node('button','查看日志'); logs.onclick=guarded(async()=>{selectedJob=job.id;logOffset=0;$('#log').textContent='';$('#log-caption').textContent=job.id;await logsRead();}); controls.append(logs); if(canCancel(job.status)){ const cancel=node('button','取消任务'); cancel.onclick=guarded(async()=>{await api('jobs/'+job.id+'/cancel',{});await jobs();});controls.append(cancel); } row.append(summary,controls); $('#jobs').append(row); } jobsCursor=result.next_cursor; $('#more-jobs').hidden=!jobsCursor; }
+async function jobs(append=false) {
+  if (!state.project) return;
+  const ticket=state.ticket(), wasEmpty=state.jobs.size===0;
+  const result=await api('jobs?limit=100&'+projectQuery()+(append&&jobsCursor?'&cursor='+jobsCursor:''));
+  if(!state.accept(ticket)) return;
+  const all=state.mergeJobs(result.items);
+  $('#jobs').replaceChildren();
+  for(const job of all) {
+    const row=node('div',undefined,'job'), summary=node('span',job.id);
+    const phase=job.stage?` · ${job.stage.phase}: ${job.stage.state}`:'';
+    summary.append(node('small',`${job.status}${phase} · ${job.elapsed_seconds}s`));
+    if(job.details.log_truncated) summary.append(node('small','日志已达到持久化上限，后续内容未保存。'));
+    const controls=node('div',undefined,'actions'), logs=node('button','查看日志');
+    logs.onclick=guarded(async()=>{selectedJob=job.id;logOffset=0;$('#log').textContent='';$('#log-caption').textContent=job.id;await logsRead();});
+    const details=node('button','任务详情'); details.onclick=()=>{$('#log-caption').textContent=job.id+' · 状态与验收';selectedJob='';$('#log').textContent=pretty(job);};
+    controls.append(logs,details);
+    if(canCancel(job.status)){const cancel=node('button','取消任务');cancel.onclick=guarded(async()=>{await api('jobs/'+job.id+'/cancel',{});await jobs();});controls.append(cancel);}
+    row.append(summary,controls);$('#jobs').append(row);
+  }
+  if(append||wasEmpty) jobsCursor=result.next_cursor;
+  $('#more-jobs').hidden=!jobsCursor;
+}
 $('#more-jobs').onclick=guarded(()=>jobs(true));
 async function logsRead(){ if(!selectedJob)return; const identity=selectedJob,ticket=state.ticket(); const result=await api('jobs/'+identity+'/logs?offset='+logOffset); if(!state.accept(ticket)||identity!==selectedJob)return; logOffset=result.next_offset; $('#log').textContent=($('#log').textContent+result.text).slice(-200000); }
 $('#refresh-build').onclick=guarded(async()=>{const ticket=state.ticket();const result=await api('builds?'+projectQuery());if(state.accept(ticket))$('#build').textContent=pretty(result);});

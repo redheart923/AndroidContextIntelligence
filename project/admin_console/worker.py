@@ -11,15 +11,17 @@ import time
 from .build_results import inspect_result
 from .commands import build_command
 from .preflight import preflight
+from .models import now
 
 
 class Worker:
-    def __init__(self, store, policy):
+    def __init__(self, store, policy, trusted_install_roots=None):
         self.store, self.policy = store, policy
         self.jobs_root = store.path.parent / "jobs"
         self.jobs_root.mkdir(mode=0o700, exist_ok=True)
         self._lock = threading.Lock()
         self.stop = threading.Event()
+        self.trusted_install_roots = None if trusted_install_roots is None else {str(p.resolve()) for p in trusted_install_roots}
 
     def _busy(self, project):
         root = self.policy.resolve(project["install_root"], kind="install_root")
@@ -37,8 +39,13 @@ class Worker:
         if not self._lock.acquire(blocking=False):
             return False
         try:
-            if any(self._busy(p) for p in self.store.list_projects()):
-                return False
+            for project in self.store.list_projects():
+                try:
+                    if self._busy(project):
+                        return False
+                except (OSError, ValueError):
+                    # A missing unrelated installation must not freeze the queue.
+                    continue
             job = self.store.claim_next()
             if job is None:
                 return False
@@ -54,6 +61,8 @@ class Worker:
 
     def _execute(self, job):
         project = job["config"]
+        if self.trusted_install_roots is not None and str(Path(project["install_root"]).resolve()) not in self.trusted_install_roots:
+            raise ValueError("installation is not trusted by this service")
         result = preflight(project, self.policy)
         if result["blocking"]:
             self.store.transition(job["id"], "preflight", "failed", {"preflight": result})
@@ -61,12 +70,13 @@ class Worker:
         # Revalidate the original registered paths immediately before use.
         self.policy.resolve(project["install_root"], kind="install_root")
         for item in project["inputs"]:
-            self.policy.resolve(item["path"], kind=item["kind"])
+            self.policy.validate_tree(self.policy.resolve(item["path"], kind=item["kind"]))
         directory = self.jobs_root / job["id"]
         argv, env = build_command(project, directory)
         events = directory / "events.jsonl"
         env.update(ADMIN_JOB_ID=job["id"], ADMIN_EVENT_FILE=str(events))
-        if not self.store.transition(job["id"], "preflight", "running", {"preflight": result}):
+        started_at = now()
+        if not self.store.transition(job["id"], "preflight", "running", {"preflight": result, "started_at": started_at}):
             return
         log_path = directory / "stdout.log"
         with log_path.open("wb") as log:
@@ -104,7 +114,7 @@ class Worker:
         result = inspect_result(project, {**job, "events": str(events)}, code)
         current = self.store.get_job(job["id"])
         status = "succeeded" if result["published"] else ("cancelled" if cancelled_at is not None else "failed")
-        self.store.transition(job["id"], current["status"], status, {**result, "log_truncated": truncated})
+        self.store.transition(job["id"], current["status"], status, {**result, "log_truncated": truncated, "started_at": started_at})
 
     @staticmethod
     def _signal(process, sig):
@@ -117,5 +127,9 @@ class Worker:
 
     def run(self):
         while not self.stop.is_set():
-            if not self.run_once():
+            try:
+                ran = self.run_once()
+            except (OSError, ValueError):
+                ran = False
+            if not ran:
                 self.stop.wait(.5)

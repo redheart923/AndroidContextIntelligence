@@ -15,12 +15,14 @@ def main():
     parser.add_argument("--project-root", required=True, type=Path)
     parser.add_argument("--allow-root", action="append", required=True, type=Path)
     parser.add_argument("--port", type=int, default=8766)
+    parser.add_argument("--trusted-install-root", action="append", type=Path, default=[], help="Additional operator-trusted deployed project, not a source directory")
     parser.add_argument("--resume-queue", action="store_true", help="Resume pending jobs after inspecting interrupted builds")
     args = parser.parse_args()
     root = args.project_root.resolve(strict=True)
     if not 1024 <= args.port <= 65535:
         parser.error("port must be 1024..65535")
-    policy = PathPolicy((root, *args.allow_root))
+    trusted_roots = (root, *(path.resolve(strict=True) for path in args.trusted_install_root))
+    policy = PathPolicy((*trusted_roots, *args.allow_root))
     state_root = root / "data/admin"
     state_root.mkdir(parents=True, exist_ok=True, mode=0o700)
     state_root.chmod(0o700)
@@ -34,8 +36,8 @@ def main():
     pending_interrupted = False
     with store.connect() as db:
         pending_interrupted = bool(db.execute("SELECT 1 FROM job WHERE status='interrupted' LIMIT 1").fetchone())
-    worker = Worker(store, policy)
-    server = create_server(store, policy, port=args.port)
+    worker = Worker(store, policy, trusted_install_roots=trusted_roots)
+    server = create_server(store, policy, port=args.port, trusted_install_roots=trusted_roots)
     thread = None
     if not pending_interrupted or args.resume_queue:
         thread = threading.Thread(target=worker.run, name="local-build-worker", daemon=True)
