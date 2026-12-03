@@ -200,3 +200,32 @@ def test_aidl_adapter_tracks_cross_repository_link_inputs(tmp_path: Path) -> Non
         assert connection.execute("SELECT COUNT(*) FROM node WHERE node_id='AIDL_INTERFACE:demo.IThing'").fetchone() == (0,)
         assert connection.execute("SELECT COUNT(*) FROM node WHERE node_id='JAVA_CLASS:demo.A'").fetchone() == (1,)
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_inheritance_adapter_uses_global_types_but_exact_source_scope(tmp_path: Path) -> None:
+    root = tmp_path / "aosp"
+    sources = (("base", "Base.java", "package api; public class Base {}"),
+               ("child", "Child.java", "package impl; import api.Base; class Child extends Base {}"),
+               ("other", "Other.java", "package extra; import api.Base; class Other extends Base {}"))
+    files = []
+    for repo, name, content in sources:
+        source = root / repo / name
+        source.parent.mkdir(parents=True)
+        source.write_text(content)
+        files.append(FileState(repo, name, f"{repo}/{name}", "java", source.stat().st_size,
+                               hashlib.sha256(source.read_bytes()).hexdigest(), "rev"))
+    plan = WorkspacePlan(str(root), tuple(RepositorySpec(repo, repo, True) for repo, _, _ in sources), (), ())
+    snapshot = SourceSnapshot(1, "snapshot", "partial", False, "platform", (), tuple(files), ())
+    path = database(tmp_path)
+    context = CollectorExecutionContext(path, plan, snapshot, tmp_path / "raw", None)
+    run_collector_request(CollectorRequest("java_symbols", "capability", (), ()), context)
+
+    result = run_collector_request(CollectorRequest("java_inheritance", "file", ("child",), ("Child.java",)), context)
+
+    assert result.observed_paths == ("child/Child.java",)
+    assert result.status == "complete"
+    assert validate_origin_coverage(path, ["java_inheritance"]).capabilities["java_inheritance"].status == "complete"
+    with sqlite3.connect(path) as connection:
+        assert connection.execute("SELECT from_node_id, to_node_id FROM edge WHERE edge_type='EXTENDS'").fetchall() == [
+            ("JAVA_CLASS:impl.Child", "JAVA_CLASS:api.Base")]
+        assert connection.execute("SELECT DISTINCT relative_path FROM fact_origin WHERE capability='java_inheritance'").fetchall() == [("Child.java",)]
